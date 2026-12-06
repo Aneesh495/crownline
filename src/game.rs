@@ -259,17 +259,18 @@ impl Game {
                 return Err("invalid clock for this session".into());
             }
         }
+        let outcome = board_outcome(position, &moves::legal(position));
         Ok(Self {
             history: History::new(position),
             played: Vec::new(),
             events: Vec::new(),
             offer: None,
-            outcome: board_outcome(position, &moves::legal(position)),
+            outcome,
             clock: spec.map(|spec| Clock {
                 balance: [spec.initial_ms; 2],
                 spec,
                 anchor: now,
-                paused: false,
+                paused: outcome.is_some(),
             }),
             now,
             policy,
