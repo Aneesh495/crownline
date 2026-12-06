@@ -92,3 +92,21 @@ fn monotonic_clock_increment_pause_and_flag() {
     assert_eq!(game.outcome().unwrap().reason, Reason::Flag);
     assert_eq!(game.clock().unwrap().white_ms, 0);
 }
+
+#[test]
+fn terminal_start_freezes_the_clock() {
+    let position = Position::new(0, 1 << 16, 0, Side::Black).unwrap();
+    let spec = ClockSpec {
+        initial_ms: 100,
+        increment_ms: 10,
+    };
+    let mut game = Game::new(position, Policy::House, Some(spec), true, 5).unwrap();
+    assert_eq!(game.outcome().unwrap().winner, Some(Side::White));
+    assert_eq!(game.outcome().unwrap().reason, Reason::Elimination);
+    game.tick(75, 9).unwrap();
+    let clock = game.clock().unwrap();
+    assert!(clock.paused);
+    assert_eq!(clock.black_ms, 100);
+    assert_eq!(clock.white_ms, 100);
+    assert!(game.events().is_empty());
+}
