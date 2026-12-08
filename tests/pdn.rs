@@ -99,3 +99,36 @@ fn international_result_codes_check_terminal_winner() {
             .contains("result conflicts")
     );
 }
+
+#[test]
+fn known_tags_are_case_insensitive() {
+    // Lowercase spellings of semantic tags must be validated and applied,
+    // not passed through as unknown tags.
+    for (input, message) in [
+        ("[result \"junk\"] 1.9-13 *", "unsupported Result"),
+        ("[gametype \"25\"] *", "unsupported GameType"),
+        ("[resultorder \"Sideways\"] *", "unsupported ResultOrder"),
+        (
+            "[capturenotation \"Other\"] *",
+            "unsupported CaptureNotation",
+        ),
+        ("[Result \"*\"][result \"*\"] *", "repeated"),
+    ] {
+        let message_found = import(input, false).err().map(|e| e.message);
+        assert!(
+            message_found
+                .as_deref()
+                .is_some_and(|m| m.contains(message)),
+            "{input}: {message_found:?}"
+        );
+    }
+    let record = import("[fen \"W:W18:BK14\"] 1...18x9 *", false).unwrap();
+    assert_eq!(
+        record.start,
+        "W:W18:BK14".parse::<crownline::board::Position>().unwrap()
+    );
+    let canonical = export(&record);
+    assert_eq!(canonical.matches("FEN").count(), 1, "{canonical}");
+    assert!(!canonical.contains("[fen "), "{canonical}");
+    assert_eq!(export(&import(&canonical, false).unwrap()), canonical);
+}
