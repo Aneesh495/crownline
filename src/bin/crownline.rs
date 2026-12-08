@@ -11,6 +11,23 @@ fn main() {
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_default();
+    let rest = args.collect::<Vec<_>>();
+    // Check arity before running anything, so a stray argument cannot leave
+    // a half-built table or printed output behind an error exit.
+    let most = match command.as_str() {
+        "legal" | "verify-table" | "wire" => 1,
+        "perft" | "solve" | "verify-frontier" | "probe" | "review" | "pdn" | "witness" => 2,
+        "search" => 3,
+        "explore" | "search-proof" => 4,
+        _ => usize::MAX,
+    };
+    if rest.len() > most {
+        return Err("unexpected extra argument".into());
+    }
+    if command == "pdn" && rest.get(1).is_some_and(|option| option != "--partial") {
+        return Err("pdn INPUT [--partial]".into());
+    }
+    let mut args = rest.into_iter();
     match command.as_str() {
         "perft" => {
             let depth = args
@@ -128,9 +145,6 @@ fn run() -> Result<(), String> {
             println!("{}", serde_json::to_string_pretty(&witness).map_err(|e| e.to_string())?);
         }
         _ => return Err("commands: perft, legal, solve, verify-table, explore, verify-frontier, probe, search, search-proof, pdn, review, witness, wire".into()),
-    }
-    if args.next().is_some() {
-        return Err("unexpected extra argument".into());
     }
     Ok(())
 }
