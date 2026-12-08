@@ -348,6 +348,14 @@ impl<'a> Parser<'a> {
     }
 }
 
+const KNOWN_TAGS: [&str; 5] = [
+    "GameType",
+    "FEN",
+    "CaptureNotation",
+    "Result",
+    "ResultOrder",
+];
+
 pub fn import(input: &str, partial: bool) -> Result<Record, Diagnostic> {
     if input.len() > MAX_INPUT || input.contains('\0') {
         return Err(Diagnostic {
@@ -376,6 +384,13 @@ pub fn import(input: &str, partial: bool) -> Result<Record, Diagnostic> {
             match parser.next()? {
                 Some((offset, Token::Tag(key, value))) => {
                     let error = |message: String| Diagnostic { offset, message };
+                    // Tag names are matched case-insensitively (as the
+                    // duplicate check already is), so a known tag spelled
+                    // `result` or `fen` is validated and stored canonically.
+                    let key = KNOWN_TAGS
+                        .into_iter()
+                        .find(|known| known.eq_ignore_ascii_case(key))
+                        .unwrap_or(key);
                     if !seen.insert(key.to_ascii_lowercase()) {
                         return Err(error(format!("repeated tag {key}")));
                     }
