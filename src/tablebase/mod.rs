@@ -14,6 +14,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::Path,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 const SCHEMA: &str = "crownline-board-wdl-1";
@@ -94,7 +95,20 @@ pub(crate) fn atomic(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
-    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+    // PID plus a per-process sequence makes the name unique among live
+    // writers, so a file already holding it was left by a dead process whose
+    // PID has been reused (common for PID 1 in containers) and is safe to
+    // clear. Without this, one crash blocks every later write to `path`.
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let temp = path.with_extension(format!(
+        "tmp-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    match fs::remove_file(&temp) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -234,5 +248,41 @@ impl Tablebase {
         .map_err(|e| e.to_string())?;
         self.slices.push(entries);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::atomic;
+    use std::{fs, io::Write};
+
+    #[test]
+    fn atomic_write_survives_a_stale_temp_from_a_dead_writer() {
+        let dir = std::env::temp_dir().join(format!("crownline-atomic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("inventory.json");
+        // A crashed run whose PID was later reused (PID 1 in a container is
+        // typical) leaves temp files that look like ours.
+        for n in 0..4 {
+            fs::write(
+                dir.join(format!("inventory.tmp-{}", std::process::id())),
+                "stale",
+            )
+            .unwrap();
+            fs::write(
+                dir.join(format!("inventory.tmp-{}-{n}", std::process::id())),
+                "stale",
+            )
+            .unwrap();
+        }
+        for round in 0..3 {
+            atomic(&target, |file| write!(file, "fresh {round}")).unwrap();
+            assert_eq!(
+                fs::read_to_string(&target).unwrap(),
+                format!("fresh {round}")
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
