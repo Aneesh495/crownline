@@ -82,6 +82,27 @@ fn result_token(outcome: Option<Outcome>) -> &'static str {
     }
 }
 
+/// The outcome a PDN result code declares, read the same way `pdn::import`
+/// validates it: `ResultOrder` names the side that "1-0"/"2-0" credits, and
+/// the 2-point codes are synonyms. `None` means the game is unfinished.
+fn declared_winner(record: &pdn::Record) -> Option<Option<Side>> {
+    let first = if record
+        .tags
+        .iter()
+        .any(|(key, value)| key == "ResultOrder" && value == "BlackFirst")
+    {
+        Side::Black
+    } else {
+        Side::White
+    };
+    match record.result.as_str() {
+        "1-0" | "2-0" => Some(Some(first)),
+        "0-1" | "0-2" => Some(Some(first.other())),
+        "1/2-1/2" | "1-1" => Some(None),
+        _ => None,
+    }
+}
+
 fn line_view(line: &Line) -> Value {
     json!({
         "introduction": line.introduction,
@@ -208,6 +229,7 @@ impl Session {
             }
             Request::Restore { text, policy } if self.local => {
                 let record = pdn::import(&text, false).map_err(|e| e.to_string())?;
+                let declared = declared_winner(&record);
                 let mut game = Game::new(record.start, policy, None, true, now)?;
                 for ply in record.line.plies {
                     game.apply(
@@ -219,7 +241,7 @@ impl Session {
                         stamp,
                     )?;
                 }
-                if record.result != result_token(game.outcome()) {
+                if declared != game.outcome().map(|o| o.winner) {
                     return Err("saved result is not reproducible from these turns".into());
                 }
                 if let Some(previous) = &self.game {
@@ -421,5 +443,72 @@ pub fn serve(table_path: Option<PathBuf>) -> io::Result<()> {
         output.write_all(&header)?;
         output.write_all(&encoded)?;
         output.flush()?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> Session {
+        Session {
+            start: Position::start(),
+            game: None,
+            local: true,
+            revision_base: 0,
+            epoch: Instant::now(),
+            table_path: None,
+            table: None,
+        }
+    }
+
+    fn send(session: &mut Session, request: Value) -> Result<Value, String> {
+        session.request(serde_json::from_value(request).unwrap())
+    }
+
+    #[test]
+    fn restore_accepts_every_result_code_import_accepts() {
+        // Black captures the last White man, so Black wins. Each spelling
+        // below is accepted by import and must restore the same game.
+        for (order, result) in [
+            ("WhiteFirst", "0-1"),
+            ("WhiteFirst", "0-2"),
+            ("BlackFirst", "1-0"),
+            ("BlackFirst", "2-0"),
+        ] {
+            let text = format!("[ResultOrder \"{order}\"][FEN \"B:BK14:W18\"] 14x23 {result}");
+            let mut session = session();
+            send(
+                &mut session,
+                json!({"op": "import", "text": text, "partial": false}),
+            )
+            .unwrap_or_else(|e| panic!("import {order} {result}: {e}"));
+            let restored = send(
+                &mut session,
+                json!({"op": "restore", "text": text, "policy": "study"}),
+            )
+            .unwrap_or_else(|e| panic!("restore {order} {result}: {e}"));
+            assert_eq!(
+                restored["outcome"]["winner"],
+                json!("Black"),
+                "{order} {result}"
+            );
+        }
+    }
+
+    #[test]
+    fn restore_still_rejects_a_contradicted_result() {
+        for (order, result) in [
+            ("WhiteFirst", "*"),
+            ("BlackFirst", "*"),
+            ("WhiteFirst", "1-1"),
+        ] {
+            let text = format!("[ResultOrder \"{order}\"][FEN \"B:BK14:W18\"] 14x23 {result}");
+            let error = send(
+                &mut session(),
+                json!({"op": "restore", "text": text, "policy": "study"}),
+            );
+            assert!(error.is_err(), "{order} {result}: {error:?}");
+        }
     }
 }
