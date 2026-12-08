@@ -6,7 +6,7 @@ import subprocess
 
 root = Path(__file__).resolve().parents[1]
 markdown = sorted(root.glob("*.md")) + sorted((root / "docs").rglob("*.md"))
-prose = markdown + sorted((root / "src").rglob("*.rs")) + sorted((root / "web").rglob("*.js"))
+prose = markdown + sorted((root / "src").rglob("*.rs")) + sorted(p for p in (root / "web").rglob("*") if p.suffix in {".js", ".mjs"})
 for path in prose:
     if chr(0x2014) in path.read_text():
         raise SystemExit(f"Forbidden punctuation: {path.relative_to(root)}")
