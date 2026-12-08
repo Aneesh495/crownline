@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 
 SCHEMA = "crownline-campaign-v1"
@@ -24,12 +25,22 @@ def canonical(value):
 
 
 def save(path, value):
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    with temporary.open("xb") as file:
-        file.write(canonical(value))
-        file.flush()
-        os.fsync(file.fileno())
-    temporary.replace(path)
+    # Encode first so a bad value fails before anything touches the disk, and
+    # write through a uniquely named temp file that is removed on any failure,
+    # so neither an exception nor a crashed earlier run can block later saves.
+    data = canonical(value)
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    temporary = Path(name)
+    try:
+        os.fchmod(descriptor, 0o644)  # mkstemp creates 0600; keep the old artifact mode
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def load(path, cap=8_000_000):
