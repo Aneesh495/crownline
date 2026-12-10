@@ -21,11 +21,14 @@ with tempfile.TemporaryDirectory(dir=dist) as destination:
     with tarfile.open(archive, "r:gz") as bundle:
         bundle.extractall(destination, filter="data")
     roots = list(Path(destination).iterdir())
-    assert len(roots) == 1, "expected one package root"
+    if len(roots) != 1:
+        raise SystemExit("Expected one package root")
     root = roots[0]
     perft = subprocess.check_output([root / "bin/crownline", "perft", "8"], text=True, timeout=10)
-    assert perft.strip() == "845931"
-    assert (root / "third-party-notices/index.txt").is_file()
+    if perft.strip() != "845931":
+        raise SystemExit(f"Unexpected depth-eight perft: {perft.strip()}")
+    if not (root / "third-party-notices/index.txt").is_file():
+        raise SystemExit("Missing third-party notice index")
     env = dict(os.environ, CROWNLINE_PORT="0", CROWNLINE_HOST="127.0.0.1")
     env.pop("CROWNLINE_ORIGIN", None)
     server = subprocess.Popen([root / "run-board"], cwd=root, env=env, stdout=subprocess.PIPE, text=True)
@@ -36,11 +39,13 @@ with tempfile.TemporaryDirectory(dir=dist) as destination:
                 raise RuntimeError("packaged board did not start")
             url = server.stdout.readline().strip().removeprefix("Crownline at ")
         with urlopen(url, timeout=5) as page:
-            assert b"English draughts" in page.read(64 * 1024)
+            if b"English draughts" not in page.read(64 * 1024):
+                raise SystemExit("Packaged board did not serve the expected page")
         request = Request(url + "/api/session", data=b'{"mode":"local"}', headers={"Content-Type": "application/json"})
         with urlopen(request, timeout=5) as response:
             session = json.load(response)
-        assert session["state"]["side"] == "Black" and len(session["state"]["legal"]) == 7
+        if session["state"]["side"] != "Black" or len(session["state"]["legal"]) != 7:
+            raise SystemExit("Unexpected initial state from the packaged board")
     finally:
         server.terminate()
         try:
