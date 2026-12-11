@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { withServer } from './support.mjs';
+import { persistLocalGame } from '../public/local-game.mjs';
 
 test('competitive room authenticates both seats and isolates private operations', async t => {
   const { api } = await withServer(t);
@@ -73,4 +74,84 @@ test('a stalled upload leaves independent authenticated sessions responsive', as
   assert.equal(ready.status, 201);
   assert.equal((await api('/api/session/' + ready.json.id + '/state', undefined, ready.json.token)).json.state.legal.length, 7);
   stalled.destroy();
+});
+
+const key = 'crownline-game';
+const study = { role: 'Local', mode: 'study' };
+const initial = { pdn: '*', policy: 'study', turns: [] };
+const afterMove = { ...initial, pdn: '1. 9-14 *', turns: [{ text: '9-14' }] };
+
+function makeStorage() {
+  const data = new Map();
+  return {
+    getItem: id => data.get(id) ?? null,
+    setItem: (id, value) => data.set(id, value),
+    removeItem: id => data.delete(id),
+  };
+}
+
+test('undoing the only move clears the saved position used by a fresh tab', () => {
+  const storage = makeStorage();
+  persistLocalGame(storage, study, afterMove);
+  assert.deepEqual(JSON.parse(storage.getItem(key)), {
+    pdn: afterMove.pdn, mode: 'study', policy: 'study',
+  });
+  persistLocalGame(storage, study, initial, afterMove);
+  assert.equal(storage.getItem(key), null);
+});
+
+test('remote and timed snapshots do not replace an unrelated local save', () => {
+  const storage = makeStorage();
+  persistLocalGame(storage, study, afterMove);
+  const original = storage.getItem(key);
+  persistLocalGame(storage, { role: 'Black', mode: 'room' }, initial);
+  persistLocalGame(storage, { role: 'Black', mode: 'room' }, afterMove);
+  persistLocalGame(storage, study, { ...initial, clock: {} });
+  persistLocalGame(storage, study, { ...afterMove, clock: {} });
+  assert.equal(storage.getItem(key), original);
+});
+
+test('opening the initial board does not erase a save before it is restored', () => {
+  const storage = makeStorage();
+  persistLocalGame(storage, study, afterMove);
+  const original = storage.getItem(key);
+  persistLocalGame(storage, study, initial);
+  assert.equal(storage.getItem(key), original);
+});
+
+test('takeback does not clear a different game saved in another tab', () => {
+  const storage = makeStorage();
+  const other = { ...afterMove, pdn: '1. 10-14 *' };
+  persistLocalGame(storage, study, other);
+  persistLocalGame(storage, study, initial, afterMove);
+  assert.equal(JSON.parse(storage.getItem(key)).pdn, other.pdn);
+});
+
+test('live takeback updates the resume cache from the engine snapshot', async t => {
+  const { api, base } = await withServer(t);
+  const module = await fetch(base + '/local-game.mjs');
+  assert.equal(module.status, 200);
+  assert.match(module.headers.get('content-type'), /^text\/javascript/);
+  const { json: session } = await api('/api/session', { mode: 'local', policy: 'study' });
+  const state = session.state;
+  const storage = makeStorage();
+  const local = { ...session, mode: 'study' };
+  const path = '/api/session/' + session.id + '/act';
+  const play = await api(path, {
+    revision: state.revision, actor: state.side, command_id: randomUUID(),
+    command: { kind: 'move', turn: state.legal[0].text },
+  }, session.token);
+  assert.equal(play.status, 200);
+  assert.equal(play.json.state.turns.length, 1);
+  persistLocalGame(storage, local, play.json.state, state);
+  assert.equal(JSON.parse(storage.getItem(key)).pdn, play.json.state.pdn);
+  const undo = await api(path, {
+    revision: play.json.state.revision, actor: play.json.state.side, command_id: randomUUID(),
+    command: { kind: 'takeback' },
+  }, session.token);
+  assert.equal(undo.status, 200);
+  assert.equal(undo.json.state.fen, state.fen);
+  assert.equal(undo.json.state.turns.length, 0);
+  persistLocalGame(storage, local, undo.json.state, play.json.state);
+  assert.equal(storage.getItem(key), null);
 });
