@@ -1,3 +1,5 @@
+import { persistLocalGame } from './local-game.mjs';
+
 const $ = id => document.getElementById(id);
 const controls = {
   board: $('board'), turns: $('turns'), mode: $('mode'), notice: $('notice'), pdn: $('pdn'),
@@ -268,11 +270,10 @@ function renderGame() {
 
 function ingest(next) {
   if (state?.revision !== next?.revision || state?.fen !== next?.fen) path = [];
+  const previous = state;
   state = next;
   clockSample = performance.now();
-  if (session?.role === 'Local' && state?.pdn && !state.clock && !state.outcome && state.turns.length) {
-    saveStorage(localStorage, 'crownline-game', { pdn: state.pdn, mode: session.mode, policy: state.policy });
-  }
+  persistLocalGame(localStorage, session, state, previous);
   renderGame();
   scheduleBot();
 }
