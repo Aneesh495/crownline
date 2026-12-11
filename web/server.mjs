@@ -7,6 +7,7 @@ import { NativeSession } from './native.mjs';
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/board.js', ['board.js', 'text/javascript; charset=utf-8']],
+  ['/local-game.mjs', ['local-game.mjs', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
 const DATA_LIMIT = 300 * 1024;
