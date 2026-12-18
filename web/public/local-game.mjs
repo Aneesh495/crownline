@@ -1,9 +1,9 @@
 const key = 'crownline-game';
 
 export function persistLocalGame(storage, session, state, previous) {
-  if (session?.role !== 'Local' || !state?.pdn || state.clock || state.outcome) return;
+  if (session?.role !== 'Local' || !state?.pdn || state.clock) return;
   try {
-    if (!state.turns.length) {
+    if (!state.turns.length || state.outcome) {
       const saved = JSON.parse(storage.getItem(key) ?? 'null');
       if (previous?.turns.length && saved && saved.pdn === previous.pdn
           && saved.mode === session.mode && saved.policy === previous.policy) storage.removeItem(key);
