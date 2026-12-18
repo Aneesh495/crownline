@@ -100,6 +100,19 @@ test('undoing the only move clears the saved position used by a fresh tab', () =
   assert.equal(storage.getItem(key), null);
 });
 
+test('finishing an untimed game clears only its own resumable position', () => {
+  const storage = makeStorage();
+  const complete = { ...afterMove, pdn: '1. 9-14 1-0', outcome: '1-0' };
+  persistLocalGame(storage, study, afterMove);
+  persistLocalGame(storage, study, complete, afterMove);
+  assert.equal(storage.getItem(key), null);
+
+  const other = { ...afterMove, pdn: '1. 10-14 *' };
+  persistLocalGame(storage, study, other);
+  persistLocalGame(storage, study, complete, afterMove);
+  assert.equal(JSON.parse(storage.getItem(key)).pdn, other.pdn);
+});
+
 test('remote and timed snapshots do not replace an unrelated local save', () => {
   const storage = makeStorage();
   persistLocalGame(storage, study, afterMove);
