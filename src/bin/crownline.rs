@@ -12,6 +12,17 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_default();
     let rest = args.collect::<Vec<_>>();
+    // Help used to fall through to the command list or be parsed as a depth,
+    // side, or path, so `crownline --help` exited 1. A missing command still
+    // reports the command list and exits 1, as before.
+    if matches!(command.as_str(), "help" | "--help" | "-h") {
+        print_help(None);
+        return Ok(());
+    }
+    if rest.iter().any(|arg| arg == "--help" || arg == "-h") && command_usage(&command).is_some() {
+        print_help(Some(&command));
+        return Ok(());
+    }
     // Check arity before running anything, so a stray argument cannot leave
     // a half-built table or printed output behind an error exit.
     let most = match command.as_str() {
@@ -147,4 +158,36 @@ fn run() -> Result<(), String> {
         _ => return Err("commands: perft, legal, solve, verify-table, explore, verify-frontier, probe, search, search-proof, pdn, review, witness, wire".into()),
     }
     Ok(())
+}
+
+const COMMANDS: &str = "perft, legal, solve, verify-table, explore, verify-frontier, probe, search, search-proof, pdn, review, witness, wire";
+
+fn command_usage(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "perft" => "crownline perft DEPTH [FEN]",
+        "legal" => "crownline legal [FEN]",
+        "solve" => "crownline solve DIRECTORY COUNT",
+        "verify-table" => "crownline verify-table DIRECTORY",
+        "explore" => "crownline explore TABLE PARTITION LIMIT FEN",
+        "verify-frontier" => "crownline verify-frontier TABLE PARTITION",
+        "probe" => "crownline probe DIRECTORY FEN",
+        "search" => "crownline search DEPTH NODES [FEN]",
+        "search-proof" => "crownline search-proof TABLE DEPTH NODES [FEN]",
+        "pdn" => "crownline pdn INPUT [--partial]",
+        "review" => "crownline review INPUT [TABLE]",
+        "witness" => "crownline witness TABLE FEN",
+        "wire" => "crownline wire [TABLE]",
+        _ => return None,
+    })
+}
+
+fn print_help(command: Option<&str>) {
+    match command.and_then(command_usage) {
+        Some(usage) => println!("usage: {usage}"),
+        None => {
+            println!("usage: crownline COMMAND [ARGS]");
+            println!("commands: {COMMANDS}");
+            println!("run crownline COMMAND --help for a command's arguments");
+        }
+    }
 }
