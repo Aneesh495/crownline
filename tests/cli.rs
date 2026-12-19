@@ -56,3 +56,43 @@ fn pdn_rejects_an_unknown_option_instead_of_ignoring_it() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn help_flags_print_usage_and_exit_zero() {
+    for args in [&["--help"][..], &["-h"][..], &["help"][..]] {
+        let output = crownline(args);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{args:?} exited {:?}",
+            output.status.code()
+        );
+        assert!(
+            stdout.contains("usage: crownline COMMAND [ARGS]"),
+            "{args:?}: {stdout}"
+        );
+        assert!(
+            stdout.contains("commands: perft, legal"),
+            "{args:?}: {stdout}"
+        );
+    }
+
+    for (command, usage) in [
+        ("perft", "usage: crownline perft DEPTH [FEN]"),
+        ("legal", "usage: crownline legal [FEN]"),
+        ("solve", "usage: crownline solve DIRECTORY COUNT"),
+        ("pdn", "usage: crownline pdn INPUT [--partial]"),
+        ("witness", "usage: crownline witness TABLE FEN"),
+    ] {
+        let output = crownline(&[command, "--help"]);
+        assert!(output.status.success(), "{command} --help failed");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), usage);
+    }
+}
+
+#[test]
+fn missing_command_still_fails_with_the_command_list() {
+    let output = crownline(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("crownline: commands:"));
+}
