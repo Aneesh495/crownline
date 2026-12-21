@@ -96,3 +96,18 @@ fn missing_command_still_fails_with_the_command_list() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("crownline: commands:"));
 }
+
+#[test]
+fn lab_help_succeeds_without_running_a_campaign() {
+    for flag in ["help", "-h", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_crownline-lab"))
+            .arg(flag)
+            .output()
+            .expect("run crownline-lab");
+        assert!(output.status.success(), "{flag}: {:?}", output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.starts_with("usage: crownline-lab"));
+        assert!(stdout.contains("verify-reference ENGINE DIR"));
+        assert!(output.stderr.is_empty());
+    }
+}
