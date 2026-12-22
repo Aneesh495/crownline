@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -43,10 +44,32 @@ def save(path, value):
         raise
 
 
+def _decode(data):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
+    def nonfinite(value):
+        raise ValueError(f"nonfinite {value}")
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            nonfinite(value)
+        return number
+
+    return json.loads(data, object_pairs_hook=unique, parse_constant=nonfinite,
+                      parse_float=finite_float)
+
+
 def load(path, cap=8_000_000):
     if path.stat().st_size > cap:
         raise ValueError(f"JSON exceeds cap: {path.name}")
-    return json.loads(path.read_bytes(), parse_constant=lambda s: (_ for _ in ()).throw(ValueError(f"nonfinite {s}")))
+    return _decode(path.read_bytes())
 
 
 def lines(path):
@@ -56,7 +79,7 @@ def lines(path):
         for line in stream:
             if not line.endswith(b"\n") or len(line) > 65_536:
                 raise ValueError(f"invalid ledger boundary: {path.name}")
-            yield json.loads(line)
+            yield _decode(line)
 
 
 def digest(path):
