@@ -112,6 +112,7 @@ def source_inventory(checkout):
 
 def artifact_inventory(directory):
     result = {}
+    total_bytes = 0
     for path in sorted(directory.rglob("*")):
         if path.is_symlink():
             raise ValueError(f"symlink artifact: {path}")
@@ -120,9 +121,11 @@ def artifact_inventory(directory):
         name = path.relative_to(directory).as_posix()
         if name in EXCLUDED:
             continue
-        result[name] = {"bytes": path.stat().st_size, "sha256": digest(path)}
-        if len(result) > 5000 or sum(entry["bytes"] for entry in result.values()) > 500_000_000:
+        size = path.stat().st_size
+        total_bytes += size
+        if len(result) >= 5000 or total_bytes > 500_000_000:
             raise ValueError("evidence bundle exceeds file or byte cap")
+        result[name] = {"bytes": size, "sha256": digest(path)}
     return result
 
 

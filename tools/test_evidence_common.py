@@ -45,3 +45,26 @@ with tempfile.TemporaryDirectory(dir=ROOT / "target") as directory:
     if load(path) != expected or list(lines(path)) != [expected]:
         raise SystemExit("valid evidence rejected")
 print("evidence writer checks passed")
+
+# Inventory does not hash an entry after cumulative size exceeds its cap.
+from unittest.mock import patch
+from evidence_common import artifact_inventory
+with tempfile.TemporaryDirectory(dir=ROOT / "target") as directory:
+    root = Path(directory)
+    first = root / "first.bin"
+    with first.open("wb") as f:
+        f.truncate(500_000_000)
+    with patch("evidence_common.digest", return_value="receipt") as hashed:
+        assert artifact_inventory(root) == {"first.bin": {"bytes": 500_000_000, "sha256": "receipt"}}
+        hashed.assert_called_once_with(first)
+    second = root / "second.bin"
+    second.write_bytes(b"x")
+    with patch("evidence_common.digest", return_value="receipt") as hashed:
+        try:
+            artifact_inventory(root)
+        except ValueError:
+            pass
+        else:
+            raise SystemExit("over-budget artifact inventory accepted")
+        hashed.assert_called_once_with(first)
+print("artifact inventory budget checks passed")
