@@ -114,10 +114,7 @@ fn lab_help_succeeds_without_running_a_campaign() {
 
 #[test]
 fn successor_groups_preserve_distinct_capture_paths() {
-    let output = crownline(&[
-        "successor-groups",
-        "B:BK15:WK2,K9,K10,K17,K18,K27,K28,K31",
-    ]);
+    let output = crownline(&["successor-groups", "B:BK15:WK2,K9,K10,K17,K18,K27,K28,K31"]);
     assert!(output.status.success(), "{:?}", output.stderr);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json["legal_turns"], 2);
