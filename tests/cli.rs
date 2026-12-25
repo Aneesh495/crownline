@@ -125,7 +125,7 @@ fn successor_groups_preserve_distinct_capture_paths() {
     assert_eq!(json["groups"][0]["successor"], "W:BK15:WK2,K27,K28,K31");
     assert_eq!(
         json["groups"][0]["turns"],
-        serde_json::json!(["15x6x13x22x15", "15x22x13x6x15"])
+        serde_json::json!(["15x22x13x6x15", "15x6x13x22x15"])
     );
     let start = crownline(&["successor-groups"]);
     assert!(start.status.success());

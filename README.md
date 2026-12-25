@@ -53,5 +53,5 @@ board-only rules. Full project acceptance remains open.
 exact successor boards and each complete legal path grouped by successor FEN
 (including side, piece masks and kings). A king may traverse the same capture
 circuit in opposite orders and reach the identical board. Both move witnesses
-remain visible; no claim is made that unrelated full histories, draw rights or
+remain visible in lexicographic path order; no claim is made that unrelated full histories, draw rights or
 search evaluations are interchangeable.
