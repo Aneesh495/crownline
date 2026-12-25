@@ -105,6 +105,49 @@ pub fn legal(position: Position) -> Vec<Turn> {
     result
 }
 
+/// Exact board-successor classes: path notation remains distinct even when
+/// two complete captures (including king circuits) reach the same board.
+/// This diagnostic does not assert equivalence of arbitrary game histories.
+#[derive(Debug, Eq, PartialEq, serde::Serialize)]
+pub struct SuccessorGroup {
+    pub successor: String,
+    pub turns: Vec<String>,
+}
+
+#[derive(Debug, Eq, PartialEq, serde::Serialize)]
+pub struct SuccessorGroups {
+    pub legal_turns: usize,
+    pub unique_successors: usize,
+    pub groups: Vec<SuccessorGroup>,
+}
+
+pub fn successor_groups(position: Position) -> SuccessorGroups {
+    let turns = legal(position);
+    let legal_turns = turns.len();
+    let mut by_board = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for turn in turns {
+        let mut child = position;
+        child.make(turn);
+        // Canonical FEN includes side, exact occupied squares and king masks.
+        by_board
+            .entry(child.to_string())
+            .or_default()
+            .push(turn.to_string());
+    }
+    let groups = by_board
+        .into_iter()
+        .map(|(successor, mut turns)| {
+            turns.sort();
+            SuccessorGroup { successor, turns }
+        })
+        .collect::<Vec<_>>();
+    SuccessorGroups {
+        legal_turns,
+        unique_successors: groups.len(),
+        groups,
+    }
+}
+
 pub fn perft(position: Position, depth: u8) -> u64 {
     fn walk(position: &mut Position, buffers: &mut [Vec<Turn>]) -> u64 {
         let Some((moves, children)) = buffers.split_first_mut() else {

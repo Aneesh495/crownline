@@ -46,3 +46,12 @@ and blended experiments.
 
 The preview uses the classical evaluator. The closed proof uses
 board-only rules. Full project acceptance remains open.
+
+### Capture-path successor classes
+
+`crownline successor-groups [FEN]` reports the legal turn count, number of
+exact successor boards and each complete legal path grouped by successor FEN
+(including side, piece masks and kings). A king may traverse the same capture
+circuit in opposite orders and reach the identical board. Both move witnesses
+remain visible; no claim is made that unrelated full histories, draw rights or
+search evaluations are interchangeable.
