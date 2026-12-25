@@ -111,3 +111,27 @@ fn lab_help_succeeds_without_running_a_campaign() {
         assert!(output.stderr.is_empty());
     }
 }
+
+#[test]
+fn successor_groups_preserve_distinct_capture_paths() {
+    let output = crownline(&["successor-groups", "B:BK15:WK2,K9,K10,K17,K18,K27,K28,K31"]);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["legal_turns"], 2);
+    assert_eq!(json["unique_successors"], 1);
+    assert_eq!(json["groups"][0]["successor"], "W:BK15:WK2,K27,K28,K31");
+    assert_eq!(json["groups"][0]["turns"], serde_json::json!(["15x6x13x22x15", "15x22x13x6x15"]));
+    let start = crownline(&["successor-groups"]);
+    assert!(start.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&start.stdout).unwrap();
+    assert_eq!(json["legal_turns"], 7);
+    assert_eq!(json["unique_successors"], 7);
+    let terminal = crownline(&["successor-groups", "W:BK15:W"]);
+    assert!(terminal.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&terminal.stdout).unwrap();
+    assert_eq!(json["legal_turns"], 0);
+    assert_eq!(json["groups"], serde_json::json!([]));
+    for args in [&["successor-groups", "bad"][..], &["successor-groups", "B:BK15:W", "extra"][..]] {
+        assert!(!crownline(args).status.success());
+    }
+}
