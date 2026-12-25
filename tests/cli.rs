@@ -111,3 +111,74 @@ fn lab_help_succeeds_without_running_a_campaign() {
         assert!(output.stderr.is_empty());
     }
 }
+
+#[test]
+fn successor_groups_preserve_distinct_capture_paths() {
+    let output = crownline(&["successor-groups", "B:BK15:WK2,K9,K10,K17,K18,K27,K28,K31"]);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["legal_turns"], 2);
+    assert_eq!(json["unique_successors"], 1);
+    assert_eq!(json["groups"][0]["successor"], "W:BK15:WK2,K27,K28,K31");
+    assert_eq!(
+        json["groups"][0]["turns"],
+        serde_json::json!(["15x22x13x6x15", "15x6x13x22x15"])
+    );
+    let start = crownline(&["successor-groups"]);
+    assert!(start.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&start.stdout).unwrap();
+    assert_eq!(json["legal_turns"], 7);
+    assert_eq!(json["unique_successors"], 7);
+    let terminal = crownline(&["successor-groups", "W:BK15:W"]);
+    assert!(terminal.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&terminal.stdout).unwrap();
+    assert_eq!(json["legal_turns"], 0);
+    assert_eq!(json["groups"], serde_json::json!([]));
+    for args in [
+        &["successor-groups", "bad"][..],
+        &["successor-groups", "B:BK15:W", "extra"][..],
+    ] {
+        assert!(!crownline(args).status.success());
+    }
+}
+
+#[test]
+fn successor_groups_partition_every_legal_turn_exactly_once() {
+    use crownline::{board::Position, moves};
+    let mut position = Position::start();
+    for i in 0..80 {
+        let legal = moves::legal(position);
+        let report = moves::successor_groups(position);
+        let mut observed = report
+            .groups
+            .iter()
+            .flat_map(|group| {
+                group
+                    .turns
+                    .iter()
+                    .map(|turn| (turn.clone(), group.successor.clone()))
+            })
+            .collect::<Vec<_>>();
+        let mut expected = legal
+            .iter()
+            .map(|&turn| (turn.to_string(), position.play(turn).unwrap().to_string()))
+            .collect::<Vec<_>>();
+        observed.sort();
+        expected.sort();
+        assert_eq!(observed, expected);
+        assert_eq!(report.legal_turns, legal.len());
+        assert_eq!(
+            report.unique_successors,
+            expected
+                .iter()
+                .map(|(_, fen)| fen)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        );
+        position = if legal.is_empty() || i % 20 == 19 {
+            Position::start()
+        } else {
+            position.play(legal[(i * 7 + 3) % legal.len()]).unwrap()
+        };
+    }
+}

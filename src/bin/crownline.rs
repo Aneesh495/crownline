@@ -26,7 +26,7 @@ fn run() -> Result<(), String> {
     // Check arity before running anything, so a stray argument cannot leave
     // a half-built table or printed output behind an error exit.
     let most = match command.as_str() {
-        "legal" | "verify-table" | "wire" => 1,
+        "legal" | "successor-groups" | "verify-table" | "wire" => 1,
         "perft" | "solve" | "verify-frontier" | "probe" | "review" | "pdn" | "witness" => 2,
         "search" => 3,
         "explore" | "search-proof" => 4,
@@ -55,6 +55,18 @@ fn run() -> Result<(), String> {
                 .transpose()?
                 .unwrap_or_else(Position::start);
             println!("{}", moves::perft(position, depth));
+        }
+        "successor-groups" => {
+            let position = args
+                .next()
+                .map(|fen| fen.parse())
+                .transpose()?
+                .unwrap_or_else(Position::start);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&moves::successor_groups(position))
+                    .map_err(|e| e.to_string())?
+            );
         }
         "legal" => {
             let position = args
@@ -155,17 +167,18 @@ fn run() -> Result<(), String> {
             let witness = crownline::review::witness(position, &table, 32)?;
             println!("{}", serde_json::to_string_pretty(&witness).map_err(|e| e.to_string())?);
         }
-        _ => return Err("commands: perft, legal, solve, verify-table, explore, verify-frontier, probe, search, search-proof, pdn, review, witness, wire".into()),
+        _ => return Err("commands: perft, legal, successor-groups, solve, verify-table, explore, verify-frontier, probe, search, search-proof, pdn, review, witness, wire".into()),
     }
     Ok(())
 }
 
-const COMMANDS: &str = "perft, legal, solve, verify-table, explore, verify-frontier, probe, search, search-proof, pdn, review, witness, wire";
+const COMMANDS: &str = "perft, legal, successor-groups, solve, verify-table, explore, verify-frontier, probe, search, search-proof, pdn, review, witness, wire";
 
 fn command_usage(command: &str) -> Option<&'static str> {
     Some(match command {
         "perft" => "crownline perft DEPTH [FEN]",
         "legal" => "crownline legal [FEN]",
+        "successor-groups" => "crownline successor-groups [FEN]",
         "solve" => "crownline solve DIRECTORY COUNT",
         "verify-table" => "crownline verify-table DIRECTORY",
         "explore" => "crownline explore TABLE PARTITION LIMIT FEN",
