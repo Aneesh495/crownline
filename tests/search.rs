@@ -1,6 +1,6 @@
 use crownline::{
     board::Position,
-    eval::{Classical, Evaluator, features},
+    eval::{Classical, Evaluator, features, linear},
     game::History,
     moves,
     search::{Config, Limits, Rules, analyze, minimax},
@@ -124,4 +124,23 @@ fn evaluation_reflection_and_terminal_precedence() {
     );
     assert_eq!(result.score, Some(30_000));
     assert_eq!(result.best, None);
+}
+
+#[test]
+fn weighted_board_scores_clamp_after_exact_accumulation() {
+    for fen in ["B:B9,10,11:W21", "W:B9,10,11:W21", "B:BK9,K10:WK21"] {
+        let position: Position = fen.parse().unwrap();
+        let fs = features(position);
+        for weights in [[i32::MAX; 10], [i32::MIN; 10], [1; 10], [0; 10]] {
+            let expected: i128 = fs
+                .iter()
+                .zip(weights)
+                .map(|(&a, b)| i128::from(a) * i128::from(b))
+                .sum();
+            assert_eq!(
+                linear(position, &weights),
+                expected.clamp(-20_000, 20_000) as i32
+            );
+        }
+    }
 }
