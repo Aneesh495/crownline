@@ -62,9 +62,9 @@ pub fn linear(position: Position, weights: &[i32; FEATURE_COUNT]) -> i32 {
     features(position)
         .iter()
         .zip(weights)
-        .map(|(a, b)| a * b)
-        .sum::<i32>()
-        .clamp(-20_000, 20_000)
+        .map(|(&a, &b)| i64::from(a) * i64::from(b))
+        .sum::<i64>()
+        .clamp(-20_000, 20_000) as i32
 }
 
 pub trait Evaluator {
