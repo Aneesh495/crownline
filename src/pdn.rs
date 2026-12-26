@@ -612,6 +612,16 @@ pub fn archive_ranges(input: &str) -> Result<Vec<std::ops::Range<usize>>, Diagno
         }
     }
     if has_tokens {
+        if depth != 0 || !completed {
+            return Err(Diagnostic {
+                offset: lexer.cursor,
+                message: if depth != 0 {
+                    "unclosed variation in final archive record".into()
+                } else {
+                    "truncated archive record. Missing result or *".into()
+                },
+            });
+        }
         spans.push(start..input.len());
     }
     if spans.is_empty() {
