@@ -135,7 +135,12 @@ fn known_tags_are_case_insensitive() {
 
 #[test]
 fn archive_ranges_reject_incomplete_final_record() {
-    for text in ["1.9-13", "1.9-13 (1.10-14", "1.9-13 * 1.11-15", "{comment only}"] {
+    for text in [
+        "1.9-13",
+        "1.9-13 (1.10-14",
+        "1.9-13 * 1.11-15",
+        "{comment only}",
+    ] {
         assert!(crownline::pdn::archive_ranges(text).is_err(), "{text}");
     }
     let valid = "1.9-13 * {trailing comment}";
