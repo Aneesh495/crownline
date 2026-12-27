@@ -196,3 +196,89 @@ fn certificate_rejects_tampered_edges_values_counts_and_unreachable_nodes() {
         Err(ProofError::Invalid)
     );
 }
+
+#[test]
+fn compact_quotient_preserves_all_literal_roots_and_reduces_exact_state_counts() {
+    use crownline::abstract_repetition_study::{
+        build_compact_study_certificate, build_study_certificate, verify_compact_study_certificate,
+    };
+    use std::collections::BTreeSet;
+
+    let mut totals = (0, 0, 0);
+    for code in 0..512u16 {
+        let graph = [
+            (code & 7) as u8,
+            ((code >> 3) & 7) as u8,
+            ((code >> 6) & 7) as u8,
+        ];
+        let mut full = BTreeSet::new();
+        let mut compact = BTreeSet::new();
+        for root in 0..3 {
+            let p = [root];
+            let proof = build_study_certificate(&graph, &p, 2, 100_000)
+                .unwrap()
+                .unwrap();
+            let small = build_compact_study_certificate(&graph, &p, 2, 100_000)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                verify_compact_study_certificate(&graph, &p, 2, &small),
+                Ok(oracle(&graph, &mut p.to_vec(), 2))
+            );
+            full.extend(proof.nodes.iter().map(|x| x.position));
+            compact.extend(small.0.nodes.iter().map(|x| x.position));
+            assert_eq!(
+                build_compact_study_certificate(&graph, &p, 2, small.0.nodes.len() - 1).unwrap(),
+                None
+            );
+        }
+        assert!(compact.len() <= full.len());
+        totals.0 += full.len();
+        totals.1 += compact.len();
+        if compact.len() < full.len() {
+            totals.2 += 1;
+        }
+    }
+    assert_eq!(totals, (14_934, 13_074, 264));
+}
+
+#[test]
+fn compact_witness_replays_distinct_histories_and_rejects_discarded_counts() {
+    use crownline::abstract_repetition_study::{
+        ProofError, build_compact_study_certificate, verify_compact_study_certificate,
+    };
+
+    let graph = [7, 6, 4];
+    let a = [0, 0, 2, 2, 2];
+    let b = [0, 0, 1, 1, 2, 2, 2];
+    let proof = build_compact_study_certificate(&graph, &a, 2, 1000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        build_compact_study_certificate(&graph, &b, 2, 1000).unwrap(),
+        Some(proof.clone())
+    );
+    assert_eq!(
+        verify_compact_study_certificate(&graph, &b, 2, &proof),
+        Ok(StudyOutcome::Draw)
+    );
+    let mut bad = proof.clone();
+    bad.0.nodes[bad.0.root].position.counts[0] = 1;
+    assert_eq!(
+        verify_compact_study_certificate(&graph, &a, 2, &bad),
+        Err(ProofError::Invalid)
+    );
+    for (g, p) in [
+        (vec![7, 7, 7], vec![0]),
+        (vec![6, 4, 4], vec![0, 2]),
+        (vec![5, 4, 0], vec![0, 0, 2]),
+    ] {
+        let small = build_compact_study_certificate(&g, &p, 3, 100_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            verify_compact_study_certificate(&g, &p, 3, &small),
+            Ok(oracle(&g, &mut p.clone(), 3))
+        );
+    }
+}
