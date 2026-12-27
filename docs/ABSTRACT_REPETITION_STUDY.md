@@ -42,3 +42,33 @@ benefit. Two distinct legal histories of [7,6,4] have identical compact
 terminal witnesses; discarding a reachable count would not in general be
 valid. The native suite compares all root outcomes with literal path trees,
 replays compact certificates, and checks exact exhaustion and tampering.
+
+
+## Detached proof and offline source package
+
+The canonical document binds the exact fictional graph, history, threshold,
+mode, root and complete proof DAG. The independent full and compact verifiers
+replay all corresponding transitions and minimax equations from that input.
+Parsing alone never certifies an outcome. The format has bounded size, rejects
+noncanonical encodings and accepts no partial proof on budget exhaustion.
+
+To build a reproducible isolated source archive:
+
+```sh
+python3 tools/package_repetition_study.py /tmp/crownline-study.tar.gz
+```
+
+Extract in an empty directory and compile directly without Cargo dependencies:
+
+```sh
+rustc --edition=2024 -O study/crownline_repetition.rs -o crownline-study
+./crownline-study build compact 7,1,0 0,0,1 2 1000 > proof.txt
+./crownline-study verify < proof.txt
+```
+
+The graph uses decimal outgoing adjacency bitsets. This example verifies a
+draw. A budget too small for the complete witness reports unknown and emits no
+certificate. Native acceptance compares 3,072 full/compact documents against
+the previously independent path-tree-tested solver, rejects altered history,
+values and node coverage, and compiles two byte-identical source archives
+in a separate temporary directory. No actual draughts session is read.
