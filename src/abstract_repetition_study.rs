@@ -872,12 +872,7 @@ pub struct HistoryOrbitCertificate {
 
 // Enumerate only bijections retaining every directed adjacency bit.
 fn graph_automorphisms(graph: &[u8]) -> Vec<Vec<usize>> {
-    fn enumerate(
-        graph: &[u8],
-        partial: &mut Vec<usize>,
-        used: u8,
-        result: &mut Vec<Vec<usize>>,
-    ) {
+    fn enumerate(graph: &[u8], partial: &mut Vec<usize>, used: u8, result: &mut Vec<Vec<usize>>) {
         if partial.len() == graph.len() {
             result.push(partial.clone());
             return;
@@ -987,9 +982,9 @@ impl HistoryOrbitCertificate {
         let mut best: Option<(ProofPosition, Vec<usize>)> = None;
         let mut p: Vec<_> = (0..graph.len()).collect();
         loop {
-            if (0..graph.len()).all(|a| {
-                (0..graph.len()).all(|b| (graph[a] >> b & 1) == (graph[p[a]] >> p[b] & 1))
-            }) {
+            if (0..graph.len())
+                .all(|a| (0..graph.len()).all(|b| (graph[a] >> b & 1) == (graph[p[a]] >> p[b] & 1)))
+            {
                 group_count += 1;
                 // Invert the mapping to compute image coordinates, in
                 // contrast to the producer's direct assignment of counts.
