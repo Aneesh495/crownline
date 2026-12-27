@@ -72,3 +72,26 @@ certificate. Native acceptance compares 3,072 full/compact documents against
 the previously independent path-tree-tested solver, rejects altered history,
 values and node coverage, and compiles two byte-identical source archives
 in a separate temporary directory. No actual draughts session is read.
+
+
+## Graph automorphism history orbits
+
+A graph automorphism must preserve every directed adjacency, including
+self-loops. Relabeling a history by such a permutation preserves the game.
+The orbit certificate first forgets only parity-unreachable history counts,
+then selects the least position among all graph automorphisms, with the
+least permutation as deterministic tie break. It includes a complete compact
+outcome document for the representative history.
+
+The independent replay enumerates complete permutations separately, checks
+every adjacency, reconstructs all image states and verifies the representative
+path and outcome. A non-bijective or false automorphism, changed orbit size,
+changed state or substituted representative is rejected. For all 512
+three-vertex directed graphs, 1,536 fresh roots collapse to 1,436 orbit
+classes, with reductions in 92 graphs (420 have identity-only automorphisms).
+For the complete three-vertex graph the history [0,1,2] has six distinct
+images and the canonical representative history [2,1,0] remains a draw.
+These are finite mathematical equivalences, not a production board engine.
+
+Use `./crownline-study orbit 7,7,7 0,1,2 2 1000` to compute and independently
+verify the orbit summary and representative outcome in the isolated CLI.

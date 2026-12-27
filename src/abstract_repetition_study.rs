@@ -855,3 +855,178 @@ impl StudyProofDocument {
         Ok(document)
     }
 }
+
+/// A history orbit witness under genuine graph automorphisms, after
+/// forgetting only parity-unreachable repetition coordinates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryOrbitCertificate {
+    pub graph: Vec<u8>,
+    pub history: Vec<usize>,
+    pub threshold: u8,
+    pub permutation: Vec<usize>,
+    pub canonical: ProofPosition,
+    pub automorphisms: usize,
+    pub orbit_size: usize,
+    pub representative: StudyProofDocument,
+}
+
+// Enumerate only bijections retaining every directed adjacency bit.
+fn graph_automorphisms(graph: &[u8]) -> Vec<Vec<usize>> {
+    fn enumerate(graph: &[u8], partial: &mut Vec<usize>, used: u8, result: &mut Vec<Vec<usize>>) {
+        if partial.len() == graph.len() {
+            result.push(partial.clone());
+            return;
+        }
+        let from = partial.len();
+        for to in 0..graph.len() {
+            if used & (1 << to) != 0 || (graph[from] >> from & 1) != (graph[to] >> to & 1) {
+                continue;
+            }
+            if partial.iter().enumerate().any(|(i, &j)| {
+                (graph[from] >> i & 1) != (graph[to] >> j & 1)
+                    || (graph[i] >> from & 1) != (graph[j] >> to & 1)
+            }) {
+                continue;
+            }
+            partial.push(to);
+            enumerate(graph, partial, used | (1 << to), result);
+            partial.pop();
+        }
+    }
+    let mut result = Vec::new();
+    enumerate(graph, &mut Vec::new(), 0, &mut result);
+    result
+}
+
+fn relabel_position(position: ProofPosition, permutation: &[usize]) -> ProofPosition {
+    let mut counts = [0; MAX_CELLS];
+    for (i, &j) in permutation.iter().enumerate() {
+        counts[2 * j] = position.counts[2 * i];
+        counts[2 * j + 1] = position.counts[2 * i + 1];
+    }
+    ProofPosition {
+        vertex: permutation[position.vertex],
+        side: position.side,
+        counts,
+    }
+}
+
+// Different enumeration order and edge predicate for detached replay:
+// lexicographic complete permutations, no builder prefix pruning.
+fn next_permutation(p: &mut [usize]) -> bool {
+    let Some(i) = (0..p.len().saturating_sub(1))
+        .rev()
+        .find(|&i| p[i] < p[i + 1])
+    else {
+        return false;
+    };
+    let j = (i + 1..p.len()).rev().find(|&j| p[j] > p[i]).unwrap();
+    p.swap(i, j);
+    p[i + 1..].reverse();
+    true
+}
+
+impl HistoryOrbitCertificate {
+    /// Canonicalize a history to the least projected position in its orbit
+    /// and produce a complete compact proof for that representative path.
+    pub fn build(
+        graph: &[u8],
+        history: &[usize],
+        threshold: u8,
+        budget: usize,
+    ) -> Result<Option<Self>, StudyError> {
+        let root = proof_root(graph, history, threshold)?;
+        let root = project_counts(root, lifted_closure(graph)[2 * root.vertex + root.side]);
+        let group = graph_automorphisms(graph);
+        let mut images = std::collections::BTreeSet::new();
+        let mut best: Option<(ProofPosition, Vec<usize>)> = None;
+        for p in &group {
+            let image = relabel_position(root, p);
+            images.insert(image);
+            let candidate = (image, p.clone());
+            if best.as_ref().is_none_or(|b| candidate < *b) {
+                best = Some(candidate);
+            }
+        }
+        // Identity is always a graph automorphism.
+        let (canonical, permutation) = best.unwrap();
+        let mapped: Vec<_> = history.iter().map(|&v| permutation[v]).collect();
+        let proof = StudyProofDocument::build(graph, &mapped, threshold, budget, true)?;
+        Ok(proof.map(|representative| Self {
+            graph: graph.to_vec(),
+            history: history.to_vec(),
+            threshold,
+            permutation,
+            canonical,
+            automorphisms: group.len(),
+            orbit_size: images.len(),
+            representative,
+        }))
+    }
+
+    /// Independently enumerate every possible relabeling, count its actual
+    /// orbit images, compare the chosen minimal state and mapped history,
+    /// then replay the complete representative proof.
+    pub fn verify(&self) -> Result<StudyOutcome, ProofError> {
+        let graph = &self.graph;
+        let mut initial =
+            proof_root(graph, &self.history, self.threshold).map_err(ProofError::Input)?;
+        let reachable = replay_reachable(graph, initial.vertex, initial.side);
+        for (i, c) in initial.counts.iter_mut().enumerate() {
+            if reachable & (1 << i) == 0 {
+                *c = 0;
+            }
+        }
+        let mut images = std::collections::BTreeSet::new();
+        let mut group_count = 0;
+        let mut best: Option<(ProofPosition, Vec<usize>)> = None;
+        let mut p: Vec<_> = (0..graph.len()).collect();
+        loop {
+            if (0..graph.len())
+                .all(|a| (0..graph.len()).all(|b| (graph[a] >> b & 1) == (graph[p[a]] >> p[b] & 1)))
+            {
+                group_count += 1;
+                // Invert the mapping to compute image coordinates, in
+                // contrast to the producer's direct assignment of counts.
+                let mut counts = [0; MAX_CELLS];
+                for j in 0..graph.len() {
+                    let i = p.iter().position(|&v| v == j).unwrap();
+                    counts[2 * j..2 * j + 2].copy_from_slice(&initial.counts[2 * i..2 * i + 2]);
+                }
+                let q = ProofPosition {
+                    vertex: p[initial.vertex],
+                    side: initial.side,
+                    counts,
+                };
+                images.insert(q);
+                let candidate = (q, p.clone());
+                if best.as_ref().is_none_or(|b| candidate < *b) {
+                    best = Some(candidate);
+                }
+            }
+            if !next_permutation(&mut p) {
+                break;
+            }
+        }
+        if best != Some((self.canonical, self.permutation.clone()))
+            || self.automorphisms != group_count
+            || self.orbit_size != images.len()
+        {
+            return Err(ProofError::Invalid);
+        }
+        let mapped: Vec<_> = self.history.iter().map(|&v| self.permutation[v]).collect();
+        if self.representative.graph != *graph
+            || self.representative.history != mapped
+            || self.representative.threshold != self.threshold
+        {
+            return Err(ProofError::Invalid);
+        }
+        let DetachedProof::Compact(cert) = &self.representative.proof else {
+            return Err(ProofError::Invalid);
+        };
+        if cert.0.nodes.get(cert.0.root).map(|n| n.position) != Some(self.canonical) {
+            return Err(ProofError::Invalid);
+        }
+        self.representative.verify()
+    }
+}

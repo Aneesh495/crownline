@@ -4,7 +4,7 @@
 mod study;
 
 use std::io::{Read, Write};
-use study::{StudyOutcome, StudyProofDocument, MAX_DOCUMENT_BYTES};
+use study::{HistoryOrbitCertificate, StudyOutcome, StudyProofDocument, MAX_DOCUMENT_BYTES};
 
 fn list<T: std::str::FromStr>(input: &str, limit: usize) -> Result<Vec<T>, String> {
     let mut out = Vec::new();
@@ -38,6 +38,20 @@ fn run() -> Result<(), String> {
                 .write_all(proof.encode().as_bytes())
                 .map_err(|e| e.to_string())?;
         }
+        [cmd, graph, history, threshold, budget] if cmd == "orbit" => {
+            let graph = list::<u8>(graph, 6)?;
+            let history = list::<usize>(history, 25)?;
+            let threshold = threshold.parse::<u8>().map_err(|_| "invalid threshold")?;
+            let budget = budget.parse::<usize>().map_err(|_| "invalid budget")?;
+            let orbit = HistoryOrbitCertificate::build(&graph, &history, threshold, budget)
+                .map_err(|e| format!("{e:?}"))?
+                .ok_or_else(|| "unknown: node budget exhausted".to_string())?;
+            let result = orbit.verify().map_err(|e| format!("{e:?}"))?;
+            println!(
+                "verified outcome={result:?} automorphisms={} orbit-size={} representative={:?}",
+                orbit.automorphisms, orbit.orbit_size, orbit.representative.history
+            );
+        }
         [cmd] if cmd == "verify" => {
             let mut input = String::new();
             std::io::stdin()
@@ -58,7 +72,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: crownline-study build full|compact GRAPH HISTORY THRESHOLD BUDGET | verify < proof".into(),
+                "usage: crownline-study build full|compact GRAPH HISTORY THRESHOLD BUDGET | orbit GRAPH HISTORY THRESHOLD BUDGET | verify < proof".into(),
             )
         }
     }

@@ -175,4 +175,14 @@ fn standalone_repetition_study_archive_replays_outside_checkout() {
         assert!(unknown.stdout.is_empty());
         assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown"));
     }
+    let orbit = Command::new(&binary)
+        .args(["orbit", "7,7,7", "0,1,2", "2", "1000"])
+        .current_dir(&area)
+        .output()
+        .unwrap();
+    assert!(orbit.status.success());
+    assert!(
+        String::from_utf8_lossy(&orbit.stdout)
+            .contains("automorphisms=6 orbit-size=6 representative=[2, 1, 0]")
+    );
 }
