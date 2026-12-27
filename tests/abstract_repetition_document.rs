@@ -47,8 +47,7 @@ fn detached_document_rejects_forged_history_outcome_nodes_and_encoding() {
                 .is_err()
         );
         let forged =
-            StudyProofDocument::decode(&encoded.replacen("history=0,0,1", "history=1", 1))
-                .unwrap();
+            StudyProofDocument::decode(&encoded.replacen("history=0,0,1", "history=1", 1)).unwrap();
         assert!(forged.verify().is_err());
         let mut bad = proof.clone();
         let cert = match &mut bad.proof {
@@ -119,7 +118,12 @@ fn standalone_repetition_study_archive_replays_outside_checkout() {
     );
     let binary = area.join("crownline-study");
     let compile = Command::new("rustc")
-        .args(["--edition=2024", "-O", "study/crownline_repetition.rs", "-o"])
+        .args([
+            "--edition=2024",
+            "-O",
+            "study/crownline_repetition.rs",
+            "-o",
+        ])
         .arg(&binary)
         .current_dir(&area)
         .output()
@@ -157,9 +161,11 @@ fn standalone_repetition_study_archive_replays_outside_checkout() {
         let res = verify(&proof);
         assert!(res.status.success());
         assert!(String::from_utf8_lossy(&res.stdout).contains("outcome=draw"));
-        assert!(!verify(&proof.replacen("threshold=3", "threshold=2", 1))
-            .status
-            .success());
+        assert!(
+            !verify(&proof.replacen("threshold=3", "threshold=2", 1))
+                .status
+                .success()
+        );
         let unknown = Command::new(&binary)
             .args(["build", mode, "7,7,7", "0", "3", "1"])
             .current_dir(&area)
