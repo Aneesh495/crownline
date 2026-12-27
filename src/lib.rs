@@ -1,4 +1,5 @@
 //! Original English draughts rules and analysis.
+pub mod abstract_repetition_study;
 pub mod board;
 pub mod eval;
 pub mod game;
