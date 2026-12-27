@@ -475,7 +475,16 @@ pub fn build_compact_study_certificate(
     let root = project_counts(initial, reachable[2 * initial.vertex + initial.side]);
     let mut remaining = budget;
     let mut table = BTreeMap::new();
-    if compact_node(graph, threshold, root, &reachable, &mut remaining, &mut table).is_none() {
+    if compact_node(
+        graph,
+        threshold,
+        root,
+        &reachable,
+        &mut remaining,
+        &mut table,
+    )
+    .is_none()
+    {
         return Ok(None);
     }
     let index: BTreeMap<_, _> = table
