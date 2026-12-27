@@ -7,3 +7,21 @@ The exact native solver expands a memoized state of the vertex, turn and complet
 A key counterexample uses graph [7,1,0] (0 points to all labels, 1 points to 0, 2 is terminal). The fresh history [1] loses while [0,0,1] draws, with the same final vertex and side. Thus vertex+side alone is not a valid recurrence key.
 
 Run `cargo test --test abstract_repetition_study`. Next study milestones: exact optimal-action DAG with independent replay, state equivalence and bounded certificates, deterministic CLI/package.
+
+## Complete outcome certificates
+
+The native certificate builder enumerates the complete reachable DAG, including
+every legal choice even when a winning action exists. Nodes are canonically
+ordered by vertex, side and repetition counts, and each lists successor indices
+in ascending move-label order. The verifier replays every edge using the
+original graph, checks no-move loss before repetition draw, recomputes each
+local minimax equation, and rejects unreachable or duplicate positions.
+Since each edge strictly increases the sum of visit counts, these equations
+have a unique backward-induction solution. A budget counts all distinct nodes
+including terminals; insufficient budget produces no certificate. This is not
+a proof about a production draughts engine.
+
+The literal path-tree controls compare all 1,536 roots, plus threshold-three
+and noninitial history cases, and include exact budget tests. Negative controls
+modify a value, omit or reorder moves, substitute a nonexistent edge, alter
+visit counts, reorder positions and add duplicate or unreachable positions.
