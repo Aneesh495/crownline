@@ -637,3 +637,221 @@ pub fn verify_compact_study_certificate(
     }
     Ok(nodes[root_id].outcome)
 }
+
+/// A detached proof records the original finite graph and legal history,
+/// together with either the full or reachability-quotiented outcome DAG.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DetachedProof {
+    Full(StudyCertificate),
+    Compact(CompactStudyCertificate),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StudyProofDocument {
+    pub graph: Vec<u8>,
+    pub history: Vec<usize>,
+    pub threshold: u8,
+    pub proof: DetachedProof,
+}
+
+/// Bounds the canonical detached format (500,000 nodes with at most six
+/// children apiece fit within this explicitly bounded representation).
+pub const MAX_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
+
+fn proof_csv<T: ToString>(items: &[T]) -> String {
+    items
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn parse_proof_csv<T: std::str::FromStr>(text: &str, limit: usize) -> Result<Vec<T>, ProofError> {
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut values = Vec::new();
+    for token in text.split(',') {
+        if values.len() == limit {
+            return Err(ProofError::Invalid);
+        }
+        values.push(token.parse().map_err(|_| ProofError::Invalid)?);
+    }
+    Ok(values)
+}
+
+fn named_value(value: StudyOutcome) -> &'static str {
+    match value {
+        StudyOutcome::Loss => "loss",
+        StudyOutcome::Draw => "draw",
+        StudyOutcome::Win => "win",
+    }
+}
+
+impl StudyProofDocument {
+    /// Build a complete witness under the declared node budget. Exhaustion
+    /// returns None rather than a misleading partial proof.
+    pub fn build(
+        graph: &[u8],
+        history: &[usize],
+        threshold: u8,
+        budget: usize,
+        compact: bool,
+    ) -> Result<Option<Self>, StudyError> {
+        let proof = if compact {
+            build_compact_study_certificate(graph, history, threshold, budget)?
+                .map(DetachedProof::Compact)
+        } else {
+            build_study_certificate(graph, history, threshold, budget)?.map(DetachedProof::Full)
+        };
+        Ok(proof.map(|proof| Self {
+            graph: graph.to_vec(),
+            history: history.to_vec(),
+            threshold,
+            proof,
+        }))
+    }
+
+    pub fn node_count(&self) -> usize {
+        match &self.proof {
+            DetachedProof::Full(cert) => cert.nodes.len(),
+            DetachedProof::Compact(cert) => cert.0.nodes.len(),
+        }
+    }
+
+    /// Every accepted value is re-derived from the original finite graph,
+    /// not trusted from the document's claimed minimax values.
+    pub fn verify(&self) -> Result<StudyOutcome, ProofError> {
+        match &self.proof {
+            DetachedProof::Full(cert) => {
+                verify_study_certificate(&self.graph, &self.history, self.threshold, cert)
+            }
+            DetachedProof::Compact(cert) => {
+                verify_compact_study_certificate(&self.graph, &self.history, self.threshold, cert)
+            }
+        }
+    }
+
+    /// Stable, decimal-only canonical representation with one row per node.
+    pub fn encode(&self) -> String {
+        use std::fmt::Write;
+        let (mode, cert) = match &self.proof {
+            DetachedProof::Full(cert) => ("full", cert),
+            DetachedProof::Compact(cert) => ("compact", &cert.0),
+        };
+        let mut out = format!(
+            "crownline-proof-v1\ngraph={}\nhistory={}\nthreshold={}\nmode={}\nroot={}\nnodes={}\n",
+            proof_csv(&self.graph),
+            proof_csv(&self.history),
+            self.threshold,
+            mode,
+            cert.root,
+            cert.nodes.len()
+        );
+        for node in &cert.nodes {
+            writeln!(
+                out,
+                "node={}:{}:{}:{}:{}",
+                node.position.vertex,
+                node.position.side,
+                proof_csv(&node.position.counts),
+                named_value(node.outcome),
+                proof_csv(&node.children)
+            )
+            .unwrap();
+        }
+        out
+    }
+
+    /// Read only bounded canonical data; this is parsing, not verification.
+    /// A decoded proof must still pass verify() before reporting an outcome.
+    pub fn decode(input: &str) -> Result<Self, ProofError> {
+        if input.len() > MAX_DOCUMENT_BYTES {
+            return Err(ProofError::Invalid);
+        }
+        let mut lines = input.lines();
+        if lines.next() != Some("crownline-proof-v1") {
+            return Err(ProofError::Invalid);
+        }
+        fn field<'a>(lines: &mut std::str::Lines<'a>, prefix: &str) -> Result<&'a str, ProofError> {
+            lines
+                .next()
+                .and_then(|line| line.strip_prefix(prefix))
+                .ok_or(ProofError::Invalid)
+        }
+        let graph = parse_proof_csv::<u8>(field(&mut lines, "graph=")?, MAX_VERTICES)?;
+        let history = parse_proof_csv::<usize>(field(&mut lines, "history=")?, 25)?;
+        let threshold = field(&mut lines, "threshold=")?
+            .parse::<u8>()
+            .map_err(|_| ProofError::Invalid)?;
+        let compact = match field(&mut lines, "mode=")? {
+            "full" => false,
+            "compact" => true,
+            _ => return Err(ProofError::Invalid),
+        };
+        let root = field(&mut lines, "root=")?
+            .parse::<usize>()
+            .map_err(|_| ProofError::Invalid)?;
+        let count = field(&mut lines, "nodes=")?
+            .parse::<usize>()
+            .map_err(|_| ProofError::Invalid)?;
+        if count == 0 || count > 500_000 || root >= count {
+            return Err(ProofError::Invalid);
+        }
+        let mut nodes = Vec::with_capacity(count.min(input.len() / 10));
+        for _ in 0..count {
+            let row = field(&mut lines, "node=")?;
+            let mut fields = row.split(':');
+            let vertex = fields
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                .ok_or(ProofError::Invalid)?;
+            let side = fields
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                .ok_or(ProofError::Invalid)?;
+            let counts: [u8; MAX_CELLS] =
+                parse_proof_csv(fields.next().ok_or(ProofError::Invalid)?, MAX_CELLS)?
+                    .try_into()
+                    .map_err(|_| ProofError::Invalid)?;
+            let outcome = match fields.next() {
+                Some("loss") => StudyOutcome::Loss,
+                Some("draw") => StudyOutcome::Draw,
+                Some("win") => StudyOutcome::Win,
+                _ => return Err(ProofError::Invalid),
+            };
+            let children =
+                parse_proof_csv(fields.next().ok_or(ProofError::Invalid)?, MAX_VERTICES)?;
+            if fields.next().is_some() {
+                return Err(ProofError::Invalid);
+            }
+            nodes.push(ProofNode {
+                position: ProofPosition {
+                    vertex,
+                    side,
+                    counts,
+                },
+                outcome,
+                children,
+            });
+        }
+        if lines.next().is_some() {
+            return Err(ProofError::Invalid);
+        }
+        let cert = StudyCertificate { root, nodes };
+        let document = Self {
+            graph,
+            history,
+            threshold,
+            proof: if compact {
+                DetachedProof::Compact(CompactStudyCertificate(cert))
+            } else {
+                DetachedProof::Full(cert)
+            },
+        };
+        if document.encode() != input {
+            return Err(ProofError::Invalid);
+        }
+        Ok(document)
+    }
+}
