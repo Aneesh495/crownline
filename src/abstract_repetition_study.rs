@@ -379,3 +379,261 @@ pub fn verify_study_certificate(
     }
     Ok(nodes[certificate.root].outcome)
 }
+
+/// A compact witness uses the same node format but forgets counts for
+/// lifted (vertex, side) identities that can never be visited again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompactStudyCertificate(pub StudyCertificate);
+
+fn lifted_closure(graph: &[u8]) -> [u16; MAX_CELLS] {
+    let mut rows = [0u16; MAX_CELLS];
+    for (v, &outgoing) in graph.iter().enumerate() {
+        for side in 0..2 {
+            let cell = 2 * v + side;
+            rows[cell] = 1 << cell;
+            for w in 0..graph.len() {
+                if outgoing & (1 << w) != 0 {
+                    rows[cell] |= 1 << (2 * w + 1 - side);
+                }
+            }
+        }
+    }
+    for k in 0..2 * graph.len() {
+        let reachable = rows[k];
+        for row in &mut rows[..2 * graph.len()] {
+            if *row & (1 << k) != 0 {
+                *row |= reachable;
+            }
+        }
+    }
+    rows
+}
+
+fn project_counts(mut p: ProofPosition, mask: u16) -> ProofPosition {
+    for (i, count) in p.counts.iter_mut().enumerate() {
+        if mask & (1 << i) == 0 {
+            *count = 0;
+        }
+    }
+    p
+}
+
+fn compact_node(
+    graph: &[u8],
+    threshold: u8,
+    position: ProofPosition,
+    reachable: &[u16; MAX_CELLS],
+    budget: &mut usize,
+    table: &mut ProofTable,
+) -> Option<StudyOutcome> {
+    if let Some(&(value, _)) = table.get(&position) {
+        return Some(value);
+    }
+    *budget = budget.checked_sub(1)?;
+    let mut children = Vec::new();
+    let mut value = StudyOutcome::Loss;
+    if graph[position.vertex] != 0 {
+        if position.counts[2 * position.vertex + position.side] >= threshold {
+            value = StudyOutcome::Draw;
+        } else {
+            for w in 0..graph.len() {
+                if graph[position.vertex] & (1 << w) == 0 {
+                    continue;
+                }
+                let mut next = position;
+                next.vertex = w;
+                next.side = 1 - next.side;
+                let cell = 2 * w + next.side;
+                next.counts[cell] += 1;
+                next = project_counts(next, reachable[cell]);
+                value = value.max(
+                    compact_node(graph, threshold, next, reachable, budget, table)?.opposite(),
+                );
+                children.push(next);
+            }
+        }
+    }
+    table.insert(position, (value, children));
+    Some(value)
+}
+
+/// Compute the exact reachable quotient without first building the full DAG.
+/// Reachable identities never expand along an edge. When the reachable set
+/// stays the same, exactly one retained count increases. These facts supply
+/// a strict lexicographic rank despite the discarded historical counts.
+pub fn build_compact_study_certificate(
+    graph: &[u8],
+    history: &[usize],
+    threshold: u8,
+    budget: usize,
+) -> Result<Option<CompactStudyCertificate>, StudyError> {
+    if budget > 500_000 {
+        return Err(StudyError::Budget);
+    }
+    let initial = proof_root(graph, history, threshold)?;
+    let reachable = lifted_closure(graph);
+    let root = project_counts(initial, reachable[2 * initial.vertex + initial.side]);
+    let mut remaining = budget;
+    let mut table = BTreeMap::new();
+    if compact_node(
+        graph,
+        threshold,
+        root,
+        &reachable,
+        &mut remaining,
+        &mut table,
+    )
+    .is_none()
+    {
+        return Ok(None);
+    }
+    let index: BTreeMap<_, _> = table
+        .keys()
+        .enumerate()
+        .map(|(i, &position)| (position, i))
+        .collect();
+    let nodes = table
+        .into_iter()
+        .map(|(position, (outcome, children))| ProofNode {
+            position,
+            outcome,
+            children: children.iter().map(|p| index[p]).collect(),
+        })
+        .collect();
+    Ok(Some(CompactStudyCertificate(StudyCertificate {
+        root: index[&root],
+        nodes,
+    })))
+}
+
+// Independent reachability via explicit graph traversal, not the builder's
+// transitive-closure matrix or projection function.
+fn replay_reachable(graph: &[u8], vertex: usize, side: usize) -> u16 {
+    let mut seen = 0u16;
+    let mut todo = vec![(vertex, side)];
+    while let Some((v, s)) = todo.pop() {
+        if seen & (1 << (2 * v + s)) != 0 {
+            continue;
+        }
+        seen |= 1 << (2 * v + s);
+        for w in 0..graph.len() {
+            if graph[v] & (1 << w) != 0 {
+                todo.push((w, 1 - s));
+            }
+        }
+    }
+    seen
+}
+
+/// Replay a compact witness independently and verify all transitions and
+/// local values, reachable-state closure, and strictly increasing rank.
+pub fn verify_compact_study_certificate(
+    graph: &[u8],
+    history: &[usize],
+    threshold: u8,
+    certificate: &CompactStudyCertificate,
+) -> Result<StudyOutcome, ProofError> {
+    let mut root = proof_root(graph, history, threshold).map_err(ProofError::Input)?;
+    let mask = replay_reachable(graph, root.vertex, root.side);
+    for (i, count) in root.counts.iter_mut().enumerate() {
+        if mask & (1 << i) == 0 {
+            *count = 0;
+        }
+    }
+    let nodes = &certificate.0.nodes;
+    let root_id = certificate.0.root;
+    if nodes.len() > 500_000
+        || nodes.get(root_id).map(|n| n.position) != Some(root)
+        || nodes.windows(2).any(|w| w[0].position >= w[1].position)
+    {
+        return Err(ProofError::Invalid);
+    }
+    for node in nodes {
+        let p = node.position;
+        if p.vertex >= graph.len() || p.side > 1 {
+            return Err(ProofError::Invalid);
+        }
+        let mask = replay_reachable(graph, p.vertex, p.side);
+        if p.counts[2 * p.vertex + p.side] == 0
+            || p.counts
+                .iter()
+                .enumerate()
+                .any(|(i, &c)| c > threshold || (mask & (1 << i) == 0 && c != 0))
+        {
+            return Err(ProofError::Invalid);
+        }
+        let outgoing = graph[p.vertex];
+        let expected = if outgoing == 0 || p.counts[2 * p.vertex + p.side] == threshold {
+            if !node.children.is_empty() {
+                return Err(ProofError::Invalid);
+            }
+            if outgoing == 0 {
+                StudyOutcome::Loss
+            } else {
+                StudyOutcome::Draw
+            }
+        } else {
+            if node.children.len() != outgoing.count_ones() as usize {
+                return Err(ProofError::Invalid);
+            }
+            let mut children = node.children.iter();
+            let mut has_loss = false;
+            let mut has_draw = false;
+            for w in 0..graph.len() {
+                if outgoing & (1 << w) == 0 {
+                    continue;
+                }
+                let child = nodes
+                    .get(*children.next().ok_or(ProofError::Invalid)?)
+                    .ok_or(ProofError::Invalid)?;
+                let q = child.position;
+                let side = 1 - p.side;
+                if q.vertex != w || q.side != side {
+                    return Err(ProofError::Invalid);
+                }
+                let next_mask = replay_reachable(graph, w, side);
+                if next_mask & !mask != 0 {
+                    return Err(ProofError::Invalid);
+                }
+                for i in 0..MAX_CELLS {
+                    let expected = if next_mask & (1 << i) != 0 {
+                        p.counts[i] + u8::from(i == 2 * w + side)
+                    } else {
+                        0
+                    };
+                    if q.counts[i] != expected {
+                        return Err(ProofError::Invalid);
+                    }
+                }
+                let sum = |x: ProofPosition| x.counts.iter().map(|&c| u16::from(c)).sum::<u16>();
+                if (12 - next_mask.count_ones(), sum(q)) <= (12 - mask.count_ones(), sum(p)) {
+                    return Err(ProofError::Invalid);
+                }
+                has_loss |= child.outcome == StudyOutcome::Loss;
+                has_draw |= child.outcome == StudyOutcome::Draw;
+            }
+            if has_loss {
+                StudyOutcome::Win
+            } else if has_draw {
+                StudyOutcome::Draw
+            } else {
+                StudyOutcome::Loss
+            }
+        };
+        if node.outcome != expected {
+            return Err(ProofError::Invalid);
+        }
+    }
+    let mut visited = vec![false; nodes.len()];
+    let mut pending = vec![root_id];
+    while let Some(i) = pending.pop() {
+        if !visited[i] {
+            visited[i] = true;
+            pending.extend(nodes[i].children.iter().copied());
+        }
+    }
+    if visited.iter().any(|&v| !v) {
+        return Err(ProofError::Invalid);
+    }
+    Ok(nodes[root_id].outcome)
+}

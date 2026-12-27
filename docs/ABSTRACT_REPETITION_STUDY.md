@@ -25,3 +25,20 @@ The literal path-tree controls compare all 1,536 roots, plus threshold-three
 and noninitial history cases, and include exact budget tests. Negative controls
 modify a value, omit or reorder moves, substitute a nonexistent edge, alter
 visit counts, reorder positions and add duplicate or unreachable positions.
+
+## Exact history quotient
+
+Only lifted identities reachable from the current (vertex, side) can ever
+be visited again. The compact solver zeros all other counts and builds the
+quotient directly, using Boolean transitive closure. An independent verifier
+uses graph traversal instead. Each transition either reduces the reachable set
+or retains it and increases the sum of retained counts; lexicographic rank
+therefore increases even when a coordinate disappears.
+
+Across all 512 three-label graphs, pooling the three fresh roots separately
+for each graph, the independent model counts 14,934 full versus 13,074
+projected states, a reduction in 264 graphs. The complete graph need not
+benefit. Two distinct legal histories of [7,6,4] have identical compact
+terminal witnesses; discarding a reachable count would not in general be
+valid. The native suite compares all root outcomes with literal path trees,
+replays compact certificates, and checks exact exhaustion and tampering.
