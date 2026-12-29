@@ -1,0 +1,15 @@
+[package]
+name = "crownline-pages"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+crownline = { path = "../.." }
+serde_json = "=1.0.154"

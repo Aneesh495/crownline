@@ -1,0 +1,82 @@
+name: Crownline native local study Pages
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  native-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          rustup target add wasm32-unknown-unknown --toolchain 1.88.0
+          cargo +1.88.0 test --locked --manifest-path pages-demo/wasm/Cargo.toml --lib browser_adapter_preserves_branching_and_invalid_commands
+          cargo +1.88.0 build --locked --manifest-path pages-demo/wasm/Cargo.toml --release --lib --target wasm32-unknown-unknown --target-dir "$RUNNER_TEMP/crownline-pages-target"
+          mkdir build-demo
+          cp pages-demo/index.html pages-demo/style.css pages-demo/app.js build-demo/
+          cp "$RUNNER_TEMP/crownline-pages-target/wasm32-unknown-unknown/release/crownline_pages.wasm" build-demo/crownline.wasm
+          git rev-parse HEAD > build-demo/source.txt
+          sha256sum build-demo/crownline.wasm | cut -d ' ' -f1 > build-demo/engine.sha256
+          npm install --prefix pages-demo --no-save playwright@1.58.2
+          cd pages-demo && npx playwright install --with-deps chromium && cd ..
+          python3 -m http.server 8173 --directory build-demo >/tmp/crownline-pages.log 2>&1 &
+          for n in $(seq 1 20); do curl -fsS http://localhost:8173/ >/dev/null && break; sleep 1; done
+          node pages-demo/check.mjs http://localhost:8173/
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push'
+        with:
+          path: build-demo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-study-receipt
+          path: |
+            build-demo/source.txt
+            build-demo/engine.sha256
+  deploy:
+    if: github.event_name == 'push'
+    needs: native-browser
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+  production-browser:
+    if: github.event_name == 'push'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-study-receipt
+          path: build-demo
+      - run: |
+          npm install --prefix pages-demo --no-save playwright@1.58.2
+          cd pages-demo && npx playwright install --with-deps chromium && cd ..
+          for n in $(seq 1 25); do curl -fsS https://aneesh495.github.io/crownline/source.txt -o /tmp/live-source.txt && cmp -s build-demo/source.txt /tmp/live-source.txt && break; sleep 5; done
+          cmp build-demo/source.txt /tmp/live-source.txt
+          curl -fsS https://aneesh495.github.io/crownline/crownline.wasm -o /tmp/live.wasm
+          test "$(sha256sum /tmp/live.wasm | cut -d ' ' -f1)" = "$(cat build-demo/engine.sha256)"
+          node pages-demo/check.mjs https://aneesh495.github.io/crownline/
