@@ -144,3 +144,61 @@ fn weighted_board_scores_clamp_after_exact_accumulation() {
         }
     }
 }
+
+#[test]
+fn root_tablebase_proof_respects_cancel_and_hard_limits() {
+    use crownline::{search::analyze_with_table, tablebase};
+    let dir = std::env::temp_dir().join(format!("crownline-search-limits-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let table = tablebase::build(&dir, 2).unwrap();
+    let config = Config {
+        rules: Rules::Board,
+        ..Config::default()
+    };
+    // Derive a genuine nonterminal root with an actual tablebase witness,
+    // rather than assuming a hard-coded WDL or forging a shard.
+    let position = (0..tablebase::slots(2))
+        .filter_map(|i| tablebase::unrank(2, i))
+        .find(|&p| {
+            if p.elimination().is_some() || moves::legal(p).is_empty() || table.probe(p).is_none() {
+                return false;
+            }
+            let result = analyze_with_table(
+                &History::new(p),
+                &Classical,
+                Limits::fixed(1, 1000),
+                config,
+                Some(&table),
+            );
+            result.stop == "board_proof"
+        })
+        .expect("two-piece table must contain a nonterminal witnessed root");
+    let history = History::new(position);
+    let flag = AtomicBool::new(true);
+    let mut limits = Limits::fixed(1, 1000);
+    limits.cancel = Some(&flag);
+    let cancelled = analyze_with_table(&history, &Classical, limits, config, Some(&table));
+    limits.cancel = None;
+    limits.hard = Some(Instant::now());
+    let expired = analyze_with_table(&history, &Classical, limits, config, Some(&table));
+    let zero = analyze_with_table(
+        &history,
+        &Classical,
+        Limits::fixed(1, 0),
+        config,
+        Some(&table),
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    for (result, reason) in [
+        (cancelled, "cancelled"),
+        (expired, "hard_deadline"),
+        (zero, "node_limit"),
+    ] {
+        assert_eq!(result.stop, reason);
+        assert_eq!(result.score, None);
+        assert_eq!(result.proof_hits, 0);
+        assert_eq!(result.nodes, 0);
+        assert!(moves::legal(position).contains(&result.best.unwrap()));
+    }
+    assert_eq!(history.current(), position);
+}

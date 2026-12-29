@@ -393,6 +393,17 @@ pub fn analyze_with_table(
     if let Some((table, proof)) =
         tablebase.and_then(|table| table.probe(position).map(|proof| (table, proof)))
     {
+        // A board proof does not consume search nodes, but the caller's
+        // cancellation and time/node limits still govern the analysis.
+        if limits.soft.is_some_and(|end| Instant::now() >= end) {
+            result.stop = "soft_deadline";
+            return result;
+        }
+        if let Err(stop) = engine.check() {
+            result.stop = stop;
+            result.abandoned = Some(1);
+            return result;
+        }
         let witness = root.iter().find(|&&turn| {
             let mut next = position;
             next.make(turn);
@@ -402,6 +413,11 @@ pub fn analyze_with_table(
             })
         });
         if let Some(&turn) = witness {
+            if let Err(stop) = engine.check() {
+                result.stop = stop;
+                result.abandoned = Some(1);
+                return result;
+            }
             result.best = Some(turn);
             result.pv.push(turn);
             result.score = Some(proof_score(proof.wdl));
