@@ -147,3 +147,20 @@ fn archive_ranges_reject_incomplete_final_record() {
     let ranges = crownline::pdn::archive_ranges(valid).unwrap();
     assert_eq!(ranges, vec![0..valid.len()]);
 }
+
+#[test]
+fn semicolon_comments_respect_all_physical_line_endings() {
+    let canonical = export(&import("1.9-13 ;note\n21-17 *", false).unwrap());
+    for newline in ["\n", "\r\n", "\r"] {
+        let input = format!("1.9-13 ;note{newline}21-17 *");
+        let record = import(&input, false).unwrap();
+        assert_eq!(record.line.plies.len(), 2, "{newline:?}");
+        assert_eq!(export(&record), canonical, "{newline:?}");
+        let archive = format!("{input}{newline}[Event \"second\"] 1.11-15 22-18 *");
+        let ranges = crownline::pdn::archive_ranges(&archive).unwrap();
+        assert_eq!(ranges.len(), 2, "{newline:?}");
+        for range in ranges {
+            assert_eq!(import(&archive[range], false).unwrap().line.plies.len(), 2);
+        }
+    }
+}
