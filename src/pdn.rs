@@ -469,7 +469,9 @@ pub fn import(input: &str, partial: bool) -> Result<Record, Diagnostic> {
             .iter()
             .any(|(key, value)| key == "ResultOrder" && value == "BlackFirst");
         if terminal_result_conflicts(final_position, result, black_first) {
-            return Err(parser.lexer.error("result conflicts with terminal board. Check ResultOrder for older English PDN."));
+            return Err(parser.lexer.error(
+                "result conflicts with terminal board. Check ResultOrder for older English PDN.",
+            ));
         }
         record.result = result.into();
         Ok(())
