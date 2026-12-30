@@ -356,6 +356,24 @@ const KNOWN_TAGS: [&str; 5] = [
     "ResultOrder",
 ];
 
+fn terminal_result_conflicts(position: Position, result: &str, black_first: bool) -> bool {
+    crate::game::board_outcome(position, &crate::moves::legal(position))
+        .and_then(|outcome| outcome.winner)
+        .is_some_and(|winner| {
+            let first = if black_first {
+                Side::Black
+            } else {
+                Side::White
+            };
+            match result {
+                "1-0" | "2-0" => winner != first,
+                "0-1" | "0-2" => winner == first,
+                "1/2-1/2" | "1-1" => true,
+                _ => false,
+            }
+        })
+}
+
 pub fn import(input: &str, partial: bool) -> Result<Record, Diagnostic> {
     if input.len() > MAX_INPUT || input.contains('\0') {
         return Err(Diagnostic {
@@ -446,28 +464,14 @@ pub fn import(input: &str, partial: bool) -> Result<Record, Diagnostic> {
             .plies
             .last()
             .map_or(record.start, |ply| ply.after);
-        if let Some(outcome) =
-            crate::game::board_outcome(final_position, &crate::moves::legal(final_position))
-        {
-            let black_first = record
-                .tags
-                .iter()
-                .any(|(key, value)| key == "ResultOrder" && value == "BlackFirst");
-            if outcome.winner.is_some_and(|winner| {
-                let first = if black_first {
-                    Side::Black
-                } else {
-                    Side::White
-                };
-                match result {
-                    "1-0" | "2-0" => winner != first,
-                    "0-1" | "0-2" => winner == first,
-                    "1/2-1/2" | "1-1" => true,
-                    _ => false,
-                }
-            }) {
-                return Err(parser.lexer.error("result conflicts with terminal board. Check ResultOrder for older English PDN."));
-            }
+        let black_first = record
+            .tags
+            .iter()
+            .any(|(key, value)| key == "ResultOrder" && value == "BlackFirst");
+        if terminal_result_conflicts(final_position, result, black_first) {
+            return Err(parser.lexer.error(
+                "result conflicts with terminal board. Check ResultOrder for older English PDN.",
+            ));
         }
         record.result = result.into();
         Ok(())
@@ -553,6 +557,11 @@ pub fn completed(
             annotations: Vec::new(),
         });
         before = after;
+    }
+    // Completed records use the same default White-first convention as
+    // import and export. Nonterminal decisions remain valid PDN results.
+    if terminal_result_conflicts(before, result, false) {
+        return Err("result conflicts with terminal board".into());
     }
     Ok(Record {
         start,
