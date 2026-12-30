@@ -61,7 +61,12 @@ pub fn board_outcome(position: Position, legal: &[Turn]) -> Option<Outcome> {
 // ply so the reversible-segment fence is a comparison, not a copied map.
 type PositionIdentity = (u32, u32, u32, Side);
 fn identity(p: Position) -> PositionIdentity {
-    (p.mask(Side::Black), p.mask(Side::White), p.kings(), p.side())
+    (
+        p.mask(Side::Black),
+        p.mask(Side::White),
+        p.kings(),
+        p.side(),
+    )
 }
 
 #[derive(Clone)]
@@ -148,8 +153,7 @@ impl History {
 
     pub fn house_draw(&self) -> Option<Outcome> {
         let current = self.current();
-        if self.occurs_at_least(current, 3)
-        {
+        if self.occurs_at_least(current, 3) {
             Some(Outcome::draw(Reason::Repetition))
         } else if self.quiet_plies() >= 80 {
             Some(Outcome::draw(Reason::NoProgress))
@@ -559,7 +563,11 @@ mod repetition_index_tests {
         let mut queries = 0;
         let mut boundaries = 0;
         let mut history = History::new("B:BK1:WK32".parse().unwrap());
-        for text in ["1-5", "32-28", "5-1", "28-32"].into_iter().cycle().take(160) {
+        for text in ["1-5", "32-28", "5-1", "28-32"]
+            .into_iter()
+            .cycle()
+            .take(160)
+        {
             compare(&history, &mut scans, &mut queries);
             let turn = resolve_turn(history.current(), text).unwrap();
             history.play(turn).unwrap();
