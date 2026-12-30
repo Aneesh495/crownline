@@ -31,6 +31,8 @@ jobs:
           fi
       - run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
       - run: make ci
+      - name: Capture exact repetition-index work
+        run: cargo +1.88.0 test --locked --release repetition_index_matches_literal_history_across_moves_fences_and_undo -- --nocapture
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: crownline-linux-preview

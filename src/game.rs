@@ -3,6 +3,7 @@ use crate::{
     moves,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,10 +57,32 @@ pub fn board_outcome(position: Position, legal: &[Turn]) -> Option<Outcome> {
     None
 }
 
+// Exact board identity, not the Zobrist key. Short reversible segments
+// retain the literal scan; long ones maintain a counted identity index.
+// A segment's index stays on the stack only while its plies exist.
+type PositionIdentity = (u32, u32, u32, Side);
+fn identity(p: Position) -> PositionIdentity {
+    (
+        p.mask(Side::Black),
+        p.mask(Side::White),
+        p.kings(),
+        p.side(),
+    )
+}
+
+const INDEX_MIN: usize = 32;
+
+#[derive(Clone)]
+struct RepetitionIndex {
+    start: usize,
+    counts: HashMap<PositionIdentity, usize>,
+}
+
 #[derive(Clone)]
 pub struct History {
     positions: Vec<Position>,
     starts: Vec<usize>,
+    indices: Vec<RepetitionIndex>,
 }
 
 impl History {
@@ -67,6 +90,7 @@ impl History {
         Self {
             positions: vec![position],
             starts: vec![0],
+            indices: Vec::new(),
         }
     }
 
@@ -82,6 +106,15 @@ impl History {
         };
         self.positions.push(next);
         self.starts.push(start);
+        if let Some(index) = self.indices.last_mut().filter(|i| i.start == start) {
+            *index.counts.entry(identity(next)).or_default() += 1;
+        } else if self.positions.len() - start == INDEX_MIN {
+            let mut counts = HashMap::new();
+            for &position in &self.positions[start..] {
+                *counts.entry(identity(position)).or_default() += 1;
+            }
+            self.indices.push(RepetitionIndex { start, counts });
+        }
     }
 
     pub fn play(&mut self, turn: Turn) -> Result<(), String> {
@@ -92,6 +125,22 @@ impl History {
 
     pub(crate) fn pop(&mut self) {
         assert!(self.positions.len() > 1);
+        let start = *self.starts.last().unwrap();
+        let old = identity(self.current());
+        if let Some(index) = self.indices.last_mut().filter(|i| i.start == start) {
+            if self.positions.len() - start == INDEX_MIN {
+                self.indices.pop();
+            } else {
+                let count = index
+                    .counts
+                    .get_mut(&old)
+                    .expect("indexed history position");
+                *count -= 1;
+                if *count == 0 {
+                    index.counts.remove(&old);
+                }
+            }
+        }
         self.positions.pop();
         self.starts.pop();
     }
@@ -110,26 +159,31 @@ impl History {
     }
 
     pub(crate) fn repeated_after(&self, turn: Turn, next: Position) -> bool {
-        !self.current().irreversible(turn)
-            && self
-                .reversible()
+        !self.current().irreversible(turn) && self.occurs_at_least(next, 2)
+    }
+
+    fn indexed(&self) -> Option<&RepetitionIndex> {
+        let start = *self.starts.last().unwrap();
+        self.indices.last().filter(|index| index.start == start)
+    }
+
+    fn occurs_at_least(&self, position: Position, n: usize) -> bool {
+        debug_assert!(n > 0);
+        if let Some(index) = self.indexed() {
+            index.counts.get(&identity(position)).copied().unwrap_or(0) >= n
+        } else {
+            self.reversible()
                 .iter()
-                .filter(|&&position| position == next)
-                .take(2)
+                .filter(|&&p| p == position)
+                .take(n)
                 .count()
-                == 2
+                == n
+        }
     }
 
     pub fn house_draw(&self) -> Option<Outcome> {
         let current = self.current();
-        if self
-            .reversible()
-            .iter()
-            .filter(|&&p| p == current)
-            .take(3)
-            .count()
-            == 3
-        {
+        if self.occurs_at_least(current, 3) {
             Some(Outcome::draw(Reason::Repetition))
         } else if self.quiet_plies() >= 80 {
             Some(Outcome::draw(Reason::NoProgress))
@@ -488,5 +542,129 @@ impl Game {
             _ => return Err("command unavailable in this session".into()),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod repetition_index_tests {
+    use super::*;
+
+    fn literal(history: &History, target: Position, n: usize, visits: &mut usize) -> bool {
+        let mut found = 0;
+        for &position in history.reversible() {
+            *visits += 1;
+            if position == target {
+                found += 1;
+                if found == n {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    #[derive(Default)]
+    struct Work {
+        scans: usize,
+        queries: usize,
+        adaptive_visits: usize,
+        indexed: usize,
+    }
+
+    fn measured(history: &History, target: Position, n: usize, work: &mut Work) -> bool {
+        let before = work.scans;
+        let expected = literal(history, target, n, &mut work.scans);
+        work.queries += 1;
+        if history.indexed().is_some() {
+            work.adaptive_visits += 1;
+            work.indexed += 1;
+        } else {
+            work.adaptive_visits += work.scans - before;
+        }
+        expected
+    }
+
+    fn compare(history: &History, work: &mut Work) {
+        let expected = measured(history, history.current(), 3, work);
+        assert_eq!(history.occurs_at_least(history.current(), 3), expected);
+        let house = if expected {
+            Some(Outcome::draw(Reason::Repetition))
+        } else if history.quiet_plies() >= 80 {
+            Some(Outcome::draw(Reason::NoProgress))
+        } else {
+            None
+        };
+        assert_eq!(history.house_draw(), house);
+        for turn in moves::legal(history.current()) {
+            let next = history.current().play(turn).unwrap();
+            let want = if history.current().irreversible(turn) {
+                false
+            } else {
+                measured(history, next, 2, work)
+            };
+            assert_eq!(history.repeated_after(turn, next), want);
+        }
+    }
+
+    #[test]
+    fn repetition_index_matches_literal_history_across_moves_fences_and_undo() {
+        let mut work = Work::default();
+        let mut boundaries = 0;
+        let mut history = History::new("B:BK1,9:WK32".parse().unwrap());
+        for text in ["1-5", "32-28", "5-1", "28-32"]
+            .into_iter()
+            .cycle()
+            .take(160)
+        {
+            compare(&history, &mut work);
+            let turn = resolve_turn(history.current(), text).unwrap();
+            history.play(turn).unwrap();
+        }
+        assert!(history.indexed().is_some());
+        let prior = history.current();
+        let irreversible = resolve_turn(prior, "9-13").unwrap();
+        assert!(prior.irreversible(irreversible));
+        history.play(irreversible).unwrap();
+        assert!(history.indexed().is_none());
+        compare(&history, &mut work);
+        history.pop();
+        assert_eq!(history.current(), prior);
+        assert!(history.indexed().is_some());
+        while history.positions.len() > 1 {
+            compare(&history, &mut work);
+            history.pop();
+        }
+        compare(&history, &mut work);
+
+        // Actual legal moves, including captures and man turns that start
+        // fresh repetition segments. Rewind every path and query again.
+        for seed in 0..16usize {
+            let mut history = History::new(Position::start());
+            for ply in 0..80usize {
+                compare(&history, &mut work);
+                let legal = moves::legal(history.current());
+                if legal.is_empty() {
+                    break;
+                }
+                let turn = legal[(seed * 37 + ply * 13 + ply / 3) % legal.len()];
+                if history.current().irreversible(turn) {
+                    boundaries += 1;
+                }
+                history.play(turn).unwrap();
+            }
+            while history.positions.len() > 1 {
+                compare(&history, &mut work);
+                history.pop();
+            }
+            assert_eq!(history.positions, vec![Position::start()]);
+            assert!(history.indices.is_empty());
+        }
+        assert!(boundaries > 100);
+        assert!(work.indexed > 100);
+        assert!(work.scans > work.adaptive_visits * 2);
+        println!(
+            "exact repetition index: {} queries, {} literal visits -> {} adaptive query visits; {} indexed lookups, {boundaries} irreversible fences",
+            work.queries, work.scans, work.adaptive_visits, work.indexed
+        );
     }
 }
