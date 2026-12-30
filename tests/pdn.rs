@@ -164,3 +164,25 @@ fn semicolon_comments_respect_all_physical_line_endings() {
         }
     }
 }
+
+#[test]
+fn completed_records_agree_with_terminal_board_and_import() {
+    let start = "B:BK14:W18".parse::<crownline::board::Position>().unwrap();
+    let turn = crownline::board::resolve_turn(start, "14x23").unwrap();
+    for result in ["1-0", "2-0", "1-1", "1/2-1/2"] {
+        let error = crownline::pdn::completed(start, [turn], result)
+            .err()
+            .expect("terminal result must agree with the played game");
+        assert!(error.contains("result conflicts"), "{result}: {error}");
+    }
+    for result in ["0-1", "0-2", "*", "0-0"] {
+        let record = crownline::pdn::completed(start, [turn], result).unwrap();
+        let imported = import(&export(&record), false).unwrap();
+        assert_eq!(imported.result, result);
+    }
+
+    // A recorded decision such as resignation can end a nonterminal board.
+    let initial = crownline::board::Position::start();
+    let record = crownline::pdn::completed(initial, [], "1-0").unwrap();
+    assert_eq!(import(&export(&record), false).unwrap().result, "1-0");
+}
