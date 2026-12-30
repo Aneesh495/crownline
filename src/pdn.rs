@@ -150,7 +150,7 @@ impl<'a> Lexer<'a> {
                     rest.find('}')
                         .ok_or_else(|| self.error("unterminated brace comment"))?
                 } else {
-                    rest.find('\n').unwrap_or(rest.len())
+                    rest.find(['\r', '\n']).unwrap_or(rest.len())
                 };
                 self.cursor += size + usize::from(byte == b'{');
                 Token::Comment(&rest[..size])
