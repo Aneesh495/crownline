@@ -131,7 +131,10 @@ impl History {
             if self.positions.len() - start == INDEX_MIN {
                 self.indices.pop();
             } else {
-                let count = index.counts.get_mut(&old).expect("indexed history position");
+                let count = index
+                    .counts
+                    .get_mut(&old)
+                    .expect("indexed history position");
                 *count -= 1;
                 if *count == 0 {
                     index.counts.remove(&old);
