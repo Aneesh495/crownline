@@ -37,7 +37,7 @@ jobs:
         if: github.event_name == 'push'
         with:
           path: build-demo
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: native-study-receipt
           path: |
